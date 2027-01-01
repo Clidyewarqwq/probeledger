@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "probeledger"
+version = "0.1.0"
+description = "Config-as-code endpoint probes with an SLO error-budget ledger"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+keywords = ["uptime", "monitoring", "slo", "error-budget", "health-check", "status-page"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Monitoring",
+]
+
+[project.scripts]
+probeledger = "probeledger.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

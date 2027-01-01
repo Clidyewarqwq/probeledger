@@ -1,0 +1,105 @@
+"""Renderers: text table, JSON, Prometheus exposition, static HTML page."""
+from __future__ import annotations
+
+import html
+import json
+from datetime import datetime, timezone
+
+from .models import ProbeResult
+from .slo import SloReport
+
+
+def _fmt(value, spec=".4f", suffix=""):
+    return "-" if value is None else format(value, spec) + suffix
+
+
+def text_report(reports: list[SloReport], latest: dict[str, ProbeResult | None]) -> str:
+    lines = [f"{'endpoint':<24} {'state':<8} {'avail':>9} {'budget':>8} "
+             f"{'burn1h':>8} {'p95ms':>9} {'samples':>8}"]
+    for r in reports:
+        last = latest.get(r.endpoint)
+        state = "unknown" if last is None else ("up" if last.ok else "DOWN")
+        lines.append(
+            f"{r.endpoint:<24} {state:<8} "
+            f"{_fmt(r.availability * 100 if r.availability is not None else None, '.3f', '%'):>9} "
+            f"{_fmt(r.budget_remaining_ratio * 100 if r.budget_remaining_ratio is not None else None, '.1f', '%'):>8} "
+            f"{_fmt(r.burn_rates.get('1h'), '.2f'):>8} "
+            f"{_fmt(r.latency_p95_ms, '.1f'):>9} {r.samples:>8}")
+        for a in r.alerts:
+            lines.append(f"  ! {a['severity']} burn alert: {a['fast_window']}="
+                         f"{a['fast_burn']}x {a['slow_window']}={a['slow_burn']}x "
+                         f"(threshold {a['threshold']}x)")
+    return "\n".join(lines)
+
+
+def json_report(reports: list[SloReport]) -> str:
+    return json.dumps([r.to_dict() for r in reports], indent=2)
+
+
+def _label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def prometheus(reports: list[SloReport], latest: dict[str, ProbeResult | None]) -> str:
+    out = [
+        "# HELP probeledger_up Latest probe result (1=up, 0=down).",
+        "# TYPE probeledger_up gauge",
+        "# HELP probeledger_availability_ratio Availability over stored history.",
+        "# TYPE probeledger_availability_ratio gauge",
+        "# HELP probeledger_error_budget_remaining_ratio 1=full budget, 0=exhausted.",
+        "# TYPE probeledger_error_budget_remaining_ratio gauge",
+        "# HELP probeledger_burn_rate Error-budget burn rate per window.",
+        "# TYPE probeledger_burn_rate gauge",
+        "# HELP probeledger_latency_p95_ms p95 probe latency in milliseconds.",
+        "# TYPE probeledger_latency_p95_ms gauge",
+    ]
+    for r in reports:
+        ep = _label(r.endpoint)
+        last = latest.get(r.endpoint)
+        if last is not None:
+            out.append(f'probeledger_up{{endpoint="{ep}"}} {1 if last.ok else 0}')
+            out.append(f'probeledger_latency_ms{{endpoint="{ep}"}} {last.latency_ms:.3f}')
+        if r.availability is not None:
+            out.append(f'probeledger_availability_ratio{{endpoint="{ep}"}} {r.availability:.6f}')
+        if r.budget_remaining_ratio is not None:
+            out.append("probeledger_error_budget_remaining_ratio"
+                       f'{{endpoint="{ep}"}} {r.budget_remaining_ratio:.6f}')
+        for window, burn in r.burn_rates.items():
+            if burn is not None:
+                out.append(f'probeledger_burn_rate{{endpoint="{ep}",window="{window}"}} {burn:.6f}')
+        if r.latency_p95_ms is not None:
+            out.append(f'probeledger_latency_p95_ms{{endpoint="{ep}"}} {r.latency_p95_ms:.3f}')
+    return "\n".join(out) + "\n"
+
+
+def html_status(reports: list[SloReport], latest: dict[str, ProbeResult | None],
+                title: str = "Service status") -> str:
+    rows = []
+    for r in reports:
+        last = latest.get(r.endpoint)
+        state = "unknown" if last is None else ("up" if last.ok else "down")
+        colour = {"up": "#1a7f37", "down": "#cf222e", "unknown": "#6e7781"}[state]
+        avail = "-" if r.availability is None else f"{r.availability * 100:.3f}%"
+        budget = ("-" if r.budget_remaining_ratio is None
+                  else f"{r.budget_remaining_ratio * 100:.1f}%")
+        checked = ("never" if last is None else datetime.fromtimestamp(
+            last.ts, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
+        rows.append(
+            f"<tr><td>{html.escape(r.endpoint)}</td>"
+            f"<td style='color:{colour};font-weight:600'>{state}</td>"
+            f"<td>{avail}</td><td>{budget}</td><td>{r.samples}</td>"
+            f"<td>{html.escape(checked)}</td></tr>")
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)}</title>
+<style>body{{font-family:system-ui,sans-serif;margin:2rem auto;max-width:56rem;padding:0 1rem}}
+table{{border-collapse:collapse;width:100%}}th,td{{border-bottom:1px solid #d0d7de;
+padding:.5rem;text-align:left}}</style></head><body>
+<h1>{html.escape(title)}</h1>
+<table><thead><tr><th>Endpoint</th><th>State</th><th>Availability</th>
+<th>Error budget left</th><th>Samples</th><th>Last checked</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table>
+<p>Generated by probeledger. Availability excludes maintenance windows.</p>
+</body></html>
+"""

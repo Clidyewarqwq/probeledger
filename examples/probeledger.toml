@@ -1,0 +1,43 @@
+# probeledger example config. Copy to probeledger.toml and edit.
+db_path = "probeledger.db"
+
+[[endpoints]]
+name = "api-health"
+url = "https://example.com/health"
+interval_s = 60
+timeout_s = 5
+expect_status = [200]
+json_path = "$.status"
+json_equals = "ok"
+max_latency_ms = 2000
+min_cert_days = 14
+failure_threshold = 3
+success_threshold = 2
+slo_target = 0.999
+group = "core"
+tags = ["api"]
+
+[[endpoints]]
+name = "web-tcp"
+kind = "tcp"
+target = "example.com:443"
+interval_s = 60
+slo_target = 0.99
+
+[[endpoints]]
+name = "dns-example"
+kind = "dns"
+target = "example.com"
+interval_s = 300
+slo_target = 0.99
+
+# [[webhooks]]
+# name = "ops-slack"
+# url = "https://hooks.slack.com/services/REPLACE/ME"
+# style = "slack"
+
+# [[maintenance]]
+# name = "weekly deploy"
+# start = "2027-01-02T02:00:00Z"
+# end = "2027-01-02T03:00:00Z"
+# endpoints = ["api-health"]
